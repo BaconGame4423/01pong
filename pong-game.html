@@ -737,6 +737,18 @@
           paddle.y = Math.max(0, Math.min(CANVAS_HEIGHT - PADDLE_HEIGHT, paddle.y));
         },
 
+        checkPaddleCollisions: function() {
+          const ball = gameState.ball;
+          const playerPaddle = gameState.playerPaddle;
+          const aiPaddle = gameState.aiPaddle;
+
+          if (ball.vx > 0) {
+            this.handlePaddleCollision(ball, playerPaddle);
+          } else if (ball.vx < 0) {
+            this.handlePaddleCollision(ball, aiPaddle);
+          }
+        },
+
         checkWallCollisions: function() {
           const ball = gameState.ball;
 
@@ -756,11 +768,9 @@
           const playerPaddle = gameState.playerPaddle;
           const aiPaddle = gameState.aiPaddle;
 
-          if (ball.vx > 0 && this.checkPaddleCollision(ball, playerPaddle)) {
+          if (ball.vx > 0) {
             this.handlePaddleCollision(ball, playerPaddle);
-          }
-
-          if (ball.vx < 0 && this.checkPaddleCollision(ball, aiPaddle)) {
+          } else if (ball.vx < 0) {
             this.handlePaddleCollision(ball, aiPaddle);
           }
         },
@@ -921,6 +931,11 @@
               this.accumulator -= FIXED_TIMESTEP;
               iterations++;
             }
+
+            this.render(this.accumulator / FIXED_TIMESTEP);
+
+            this.checkGameOver();
+          }
 
             this.render(this.accumulator / FIXED_TIMESTEP);
 
