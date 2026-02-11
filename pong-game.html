@@ -1,0 +1,1101 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Pong with Learning AI</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    body {
+      font-family: 'Courier New', monospace;
+      background-color: #1a1a2a;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      height: 100vh;
+      overflow: hidden;
+    }
+
+    #game-container {
+      position: relative;
+      width: 800px;
+      height: 600px;
+      background-color: #000000;
+      border: 2px solid #333333;
+    }
+
+    #game-canvas {
+      display: block;
+      background-color: #000000;
+    }
+
+    .overlay {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      pointer-events: none;
+      z-index: 10;
+    }
+
+    .hidden {
+      display: none !important;
+    }
+
+    #score-overlay {
+      top: 20px;
+      font-size: 24px;
+      color: #ffffff;
+    }
+
+    #score-overlay span {
+      margin: 0 20px;
+    }
+
+    #difficulty-overlay {
+      top: 50px;
+      font-size: 14px;
+      color: #aaaaaa;
+    }
+
+    #difficulty-label {
+      margin-right: 10px;
+    }
+
+    #difficulty-bar {
+      width: 100px;
+      height: 6px;
+      background-color: #444444;
+      border-radius: 3px;
+    }
+
+    #message-overlay {
+      font-size: 18px;
+      color: #ffff00;
+      background-color: rgba(0, 0, 0, 0.7);
+      padding: 20px 40px;
+      border-radius: 5px;
+    }
+
+    #game-over-overlay {
+      background-color: rgba(0, 0, 0, 0.9);
+      flex-direction: column;
+      pointer-events: auto;
+    }
+
+    #game-over-overlay h1 {
+      color: #ffffff;
+      font-size: 36px;
+      margin-bottom: 20px;
+    }
+
+    #game-over-overlay p {
+      color: #cccccc;
+      font-size: 18px;
+      margin-bottom: 20px;
+    }
+
+    .button {
+      padding: 12px 24px;
+      font-size: 16px;
+      font-family: 'Courier New', monospace;
+      background-color: #4CAF50;
+      color: #ffffff;
+      border: none;
+      border-radius: 5px;
+      cursor: pointer;
+      pointer-events: auto;
+    }
+
+    .button:hover {
+      background-color: #45a049;
+    }
+
+    #storage-warning-overlay {
+      background-color: rgba(255, 165, 0, 0.9);
+    }
+
+    #storage-warning-overlay p {
+      color: #ffffff;
+      font-size: 16px;
+      margin-bottom: 10px;
+      text-align: center;
+    }
+
+    #ai-thinking-indicator {
+      bottom: 10px;
+      font-size: 14px;
+      color: #ff9800;
+    }
+  </style>
+</head>
+<body>
+  <div id="game-container">
+    <canvas id="game-canvas"></canvas>
+
+    <div id="score-overlay" class="overlay">
+      <span id="player-score">0</span>
+      <span id="ai-score">0</span>
+    </div>
+
+    <div id="difficulty-overlay" class="overlay">
+      <span id="difficulty-label">Beginner</span>
+      <span id="difficulty-bar"></span>
+    </div>
+
+    <div id="message-overlay" class="overlay hidden">
+      <span id="message-text"></span>
+    </div>
+
+    <div id="game-over-overlay" class="overlay hidden">
+      <h1 id="winner-text">You Win!</h1>
+      <p>Final Score: <span id="final-player-score">0</span> - <span id="final-ai-score">0</span></p>
+      <button id="play-again-button" class="button">Play Again</button>
+    </div>
+
+    <div id="storage-warning-overlay" class="overlay hidden">
+      <p>⚠️ Storage Unavailable</p>
+      <p>AI learning will not persist between sessions.</p>
+      <button id="dismiss-warning" class="button">Dismiss</button>
+    </div>
+
+    <div id="ai-thinking-indicator" class="overlay hidden">
+      <span>AI Thinking...</span>
+    </div>
+  </div>
+
+  <script>
+    (function() {
+      'use strict';
+
+      const FIXED_TIMESTEP = 1 / 60;
+      const MAX_FRAME_SKIP = 5;
+      const CANVAS_WIDTH = 800;
+      const CANVAS_HEIGHT = 600;
+      const PADDLE_WIDTH = 15;
+      const PADDLE_HEIGHT = 80;
+      const BALL_RADIUS = 8;
+      const BALL_SPEED_INITIAL = 400;
+      const BALL_SPEED_MAX = 800;
+      const PADDLE_SPEED_PLAYER = 500;
+      const PADDLE_SPEED_AI = 400;
+      const WINNING_SCORE = 5;
+      const MIN_VERTICAL_VELOCITY = 50;
+
+      let canvas, ctx;
+      let gameState = null;
+      let aiLearning = null;
+      let storage = null;
+      let ui = null;
+      let lastTime = 0;
+      let accumulator = 0;
+
+      function createBall() {
+        return {
+          x: CANVAS_WIDTH / 2,
+          y: CANVAS_HEIGHT / 2,
+          vx: 0,
+          vy: 0,
+          speed: BALL_SPEED_INITIAL,
+          radius: BALL_RADIUS
+        };
+      }
+
+      function createPaddle(x, speed) {
+        return {
+          x: x,
+          y: CANVAS_HEIGHT / 2 - PADDLE_HEIGHT / 2,
+          width: PADDLE_WIDTH,
+          height: PADDLE_HEIGHT,
+          speed: speed
+        };
+      }
+
+      function createGameState() {
+        return {
+          status: 'idle',
+          ball: createBall(),
+          playerPaddle: createPaddle(50, PADDLE_SPEED_PLAYER),
+          aiPaddle: createPaddle(CANVAS_WIDTH - 50 - PADDLE_WIDTH, PADDLE_SPEED_AI),
+          playerScore: 0,
+          aiScore: 0,
+          winningScore: WINNING_SCORE,
+          currentRally: 0
+        };
+      }
+
+      function createLearningData() {
+        return {
+          version: 3,
+          metadata: {
+            lastSaved: new Date().toISOString(),
+            totalGamesPlayed: 0
+          },
+          player: {
+            highScore: 0,
+            totalScore: 0,
+            gamesWon: 0
+          },
+          aiLearning: {
+            modelVersion: 'v1',
+            lastTrained: new Date().toISOString(),
+            totalTrainingIterations: 0,
+            patterns: [],
+            recentGames: []
+          }
+        };
+      }
+
+      function createPatternData() {
+        return {
+          targetZones: Array(10).fill(0),
+          shotAngles: { flat: 0, steepUp: 0, steepDown: 0 },
+          reactionTimes: [],
+          paddleHits: { top: 0, middle: 0, bottom: 0 }
+        };
+      }
+
+      function isStorageAvailable(type) {
+        try {
+          const storage = window[type];
+          const x = '__storage_test__';
+          storage.setItem(x, x);
+          storage.removeItem(x);
+          return true;
+        } catch (e) {
+          return false;
+        }
+      }
+
+      const Storage = {
+        storageType: 'localStorage',
+        storageAvailable: isStorageAvailable('localStorage'),
+        inMemoryFallback: null,
+        saveTimeouts: {},
+
+        isAvailable: function() {
+          return this.storageAvailable;
+        },
+
+        save: function(key, data) {
+          return new Promise((resolve, reject) => {
+            try {
+              if (this.storageAvailable) {
+                localStorage.setItem(key, JSON.stringify(data));
+                console.log('Storage: Saved', key);
+                resolve(true);
+              } else if (isStorageAvailable('sessionStorage')) {
+                sessionStorage.setItem(key, JSON.stringify(data));
+                console.log('Storage: Saved to sessionStorage', key);
+                resolve(true);
+              } else {
+                console.warn('Storage: No storage available');
+                this.inMemoryFallback = this.inMemoryFallback || {};
+                this.inMemoryFallback[key] = data;
+                resolve(true);
+              }
+            } catch (e) {
+              console.error('Storage: Save failed', key, e);
+              if (e.name === 'QuotaExceededError') {
+                this.handleQuotaExceeded();
+              }
+              reject(e);
+            }
+          });
+        },
+
+        load: function(key, defaultValue) {
+          return new Promise((resolve, reject) => {
+            try {
+              let data;
+              if (this.storageAvailable) {
+                const raw = localStorage.getItem(key);
+                data = raw ? JSON.parse(raw) : defaultValue;
+                console.log('Storage: Loaded', key);
+              } else if (isStorageAvailable('sessionStorage')) {
+                const raw = sessionStorage.getItem(key);
+                data = raw ? JSON.parse(raw) : defaultValue;
+                console.log('Storage: Loaded from sessionStorage', key);
+              } else {
+                data = this.inMemoryFallback ? this.inMemoryFallback[key] : defaultValue;
+                console.log('Storage: Loaded from in-memory', key);
+              }
+              resolve(data);
+            } catch (e) {
+              console.error('Storage: Load failed', key, e);
+              resolve(defaultValue);
+            }
+          });
+        },
+
+        remove: function(key) {
+          return new Promise((resolve, reject) => {
+            try {
+              if (this.storageAvailable) {
+                localStorage.removeItem(key);
+              } else if (isStorageAvailable('sessionStorage')) {
+                sessionStorage.removeItem(key);
+              } else if (this.inMemoryFallback) {
+                delete this.inMemoryFallback[key];
+              }
+              console.log('Storage: Removed', key);
+              resolve(true);
+            } catch (e) {
+              console.error('Storage: Remove failed', key, e);
+              reject(e);
+            }
+          });
+        },
+
+        clear: function() {
+          return new Promise((resolve, reject) => {
+            try {
+              if (this.storageAvailable) {
+                localStorage.clear();
+              } else if (isStorageAvailable('sessionStorage')) {
+                sessionStorage.clear();
+              } else if (this.inMemoryFallback) {
+                this.inMemoryFallback = {};
+              }
+              console.log('Storage: Cleared');
+              resolve(true);
+            } catch (e) {
+              console.error('Storage: Clear failed', e);
+              reject(e);
+            }
+          });
+        },
+
+        scheduleSave: function(key, data, delay) {
+          delay = delay || 1000;
+          if (this.saveTimeouts[key]) {
+            clearTimeout(this.saveTimeouts[key]);
+          }
+          this.saveTimeouts[key] = setTimeout(() => {
+            this.save(key, data).catch(e => {
+              console.error('Storage: Scheduled save failed', key, e);
+            });
+          }, delay);
+        },
+
+        registerMigration: function(fromVersion, toVersion, migrator) {
+          console.log('Storage: Registered migration', fromVersion, '→', toVersion);
+        },
+
+        runMigrations: function(data, targetVersion) {
+          console.log('Storage: Running migrations', 'from', data.version, 'to', targetVersion);
+          return data;
+        },
+
+        getUsage: function() {
+          return new Promise((resolve) => {
+            if (navigator.storage && navigator.storage.estimate) {
+              navigator.storage.estimate().then(estimate => {
+                resolve({
+                  available: this.storageAvailable,
+                  quota: estimate.quota,
+                  used: estimate.usage,
+                  percentage: estimate.quota > 0 ? estimate.usage / estimate.quota : 0,
+                  estimateAvailable: true
+                });
+              }).catch(() => {
+                resolve({
+                  available: this.storageAvailable,
+                  quota: 0,
+                  used: 0,
+                  percentage: 0,
+                  estimateAvailable: false
+                });
+              });
+            } else {
+              resolve({
+                available: this.storageAvailable,
+                quota: 0,
+                used: 0,
+                percentage: 0,
+                estimateAvailable: false
+              });
+            }
+          });
+        },
+
+        handleQuotaExceeded: function() {
+          console.warn('Storage: Quota exceeded, implementing fallback strategies');
+          this.inMemoryFallback = this.inMemoryFallback || {};
+          if (this.storageAvailable) {
+            this.storageAvailable = false;
+          }
+        }
+      };
+
+      const AILearning = {
+        learningData: null,
+        patternData: null,
+        consecutiveBounces: 0,
+
+        init: function() {
+          this.learningData = createLearningData();
+          this.patternData = createPatternData();
+          Storage.load('pong_game_state', this.learningData).then(data => {
+            if (data) {
+              this.learningData = data;
+              console.log('AILearning: Loaded learning data', data.metadata.totalGamesPlayed, 'games');
+            }
+          });
+        },
+
+        recordAction: function(action) {
+          if (!this.patternData) return;
+
+          if (action.type === 'movement') {
+            const zone = Math.floor((action.data.position.y / CANVAS_HEIGHT) * 10);
+            this.patternData.targetZones[zone]++;
+          } else if (action.type === 'shot' && action.data.angle !== undefined) {
+            const angle = action.data.angle;
+            if (Math.abs(angle) < 0.3) {
+              this.patternData.shotAngles.flat++;
+            } else if (angle > 0.3) {
+              this.patternData.shotAngles.steepUp++;
+            } else if (angle < -0.3) {
+              this.patternData.shotAngles.steepDown++;
+            }
+          } else if (action.type === 'hit' && action.data.hitPosition !== undefined) {
+            const hitPos = action.data.hitPosition;
+            if (hitPos < 0.33) {
+              this.patternData.paddleHits.top++;
+            } else if (hitPos < 0.66) {
+              this.patternData.paddleHits.middle++;
+            } else {
+              this.patternData.paddleHits.bottom++;
+            }
+          } else if (action.type === 'reaction' && action.data.reactionTime !== undefined) {
+            this.patternData.reactionTimes.push(action.data.reactionTime);
+            if (this.patternData.reactionTimes.length > 50) {
+              this.patternData.reactionTimes.shift();
+            }
+          }
+        },
+
+        predictMove: function(gameState) {
+          const ball = gameState.ball;
+
+          const weights = this.getWeights();
+
+          let targetY = CANVAS_HEIGHT / 2;
+          let confidence = 0;
+          let strategy = 'physics';
+
+          if (weights.position > 0) {
+            const predictedZone = this.getMostFrequentZone();
+            if (predictedZone !== null) {
+              const zoneCenterY = ((predictedZone + 0.5) / 10) * CANVAS_HEIGHT;
+              targetY = zoneCenterY + (Math.random() - 0.5) * (CANVAS_HEIGHT / 10);
+              confidence = weights.position;
+              strategy = 'pattern';
+            }
+          }
+
+          if (weights.angle > 0) {
+            const avgAngle = this.getAverageAngle();
+            if (avgAngle !== null) {
+              targetY = CANVAS_HEIGHT / 2 + (avgAngle * CANVAS_HEIGHT * 0.5);
+              confidence = Math.max(confidence, weights.angle);
+              strategy = 'hybrid';
+            }
+          }
+
+          const difficulty = this.getDifficulty();
+          const reactionDelay = this.getReactionDelay();
+          const errorMargin = (1 - difficulty.parameters.predictionAccuracy) * CANVAS_HEIGHT * 0.3;
+
+          targetY += (Math.random() - 0.5) * errorMargin * 2;
+
+          return {
+            targetY: targetY,
+            confidence: confidence,
+            reactionDelay: reactionDelay,
+            strategy: strategy
+          };
+        },
+
+        getWeights: function() {
+          const totalShots = this.patternData.targetZones.reduce((a, b) => a + b, 0);
+          if (totalShots < 5) {
+            return { position: 0.2, angle: 0.6, timing: 0.1, hit: 0.1 };
+          } else if (totalShots < 20) {
+            return { position: 0.3, angle: 0.4, timing: 0.2, hit: 0.1 };
+          } else {
+            return { position: 0.35, angle: 0.30, timing: 0.20, hit: 0.15 };
+          }
+        },
+
+        getMostFrequentZone: function() {
+          let maxCount = 0;
+          let maxZone = null;
+          for (let i = 0; i < this.patternData.targetZones.length; i++) {
+            if (this.patternData.targetZones[i] > maxCount) {
+              maxCount = this.patternData.targetZones[i];
+              maxZone = i;
+            }
+          }
+          return maxZone;
+        },
+
+        getAverageAngle: function() {
+          const total = this.patternData.shotAngles.flat + this.patternData.shotAngles.steepUp + this.patternData.shotAngles.steepDown;
+          if (total === 0) return null;
+
+          const avgAngle = (
+            (0 * this.patternData.shotAngles.flat +
+             0.3 * this.patternData.shotAngles.steepUp +
+            -0.3 * this.patternData.shotAngles.steepDown) / total
+          );
+          return avgAngle;
+        },
+
+        getReactionDelay: function() {
+          const difficulty = this.getDifficulty();
+          const baseDelay = 300;
+          const minDelay = 150;
+          return Math.max(minDelay, baseDelay - (difficulty.parameters.reactionSpeed * (baseDelay - minDelay)));
+        },
+
+        getDifficulty: function() {
+          const gamesPlayed = this.learningData.metadata.totalGamesPlayed;
+          const difficultyLevel = Math.log2(gamesPlayed + 1) / Math.log2(21);
+
+          const reactionSpeed = Math.min(0.5 + (difficultyLevel * 0.35), 0.85);
+          const predictionAccuracy = Math.min(0.3 + (difficultyLevel * 0.65), 0.95);
+          const errorRate = Math.max(0.4 - (difficultyLevel * 0.35), 0.05);
+
+          let label;
+          if (gamesPlayed < 4) {
+            label = 'Beginner';
+          } else if (gamesPlayed < 8) {
+            label = 'Intermediate';
+          } else if (gamesPlayed < 13) {
+            label = 'Advanced';
+          } else if (gamesPlayed < 21) {
+            label = 'Expert';
+          } else {
+            label = 'Master';
+          }
+
+          return {
+            level: difficultyLevel,
+            label: label,
+            gamesPlayed: gamesPlayed,
+            parameters: {
+              reactionSpeed: reactionSpeed,
+              predictionAccuracy: predictionAccuracy,
+              errorRate: errorRate
+            }
+          };
+        },
+
+        adapt: function(gameSummary) {
+          this.learningData.metadata.totalGamesPlayed++;
+          this.learningData.player.totalScore += gameSummary.playerScore;
+
+          if (gameSummary.winner === 'player') {
+            this.learningData.player.gamesWon++;
+            this.learningData.aiLearning.lastTrained = new Date().toISOString();
+            this.learningData.aiLearning.totalTrainingIterations++;
+
+            const playerWinRate = this.learningData.player.gamesWon / this.learningData.metadata.totalGamesPlayed;
+            if (playerWinRate > 0.7) {
+              this.learningData.aiLearning.modelVersion = 'v1.1';
+              console.log('AILearning: Increasing difficulty (player win rate too high)');
+            } else if (playerWinRate < 0.3) {
+              this.learningData.aiLearning.modelVersion = 'v1.0';
+              console.log('AILearning: Decreasing difficulty (player win rate too low)');
+            }
+          }
+
+          this.learningData.aiLearning.recentGames.unshift(gameSummary);
+          if (this.learningData.aiLearning.recentGames.length > 50) {
+            this.learningData.aiLearning.recentGames.pop();
+          }
+
+          Storage.scheduleSave('pong_game_state', this.learningData);
+        },
+
+        save: function() {
+          return this.learningData;
+        },
+
+        load: function(data) {
+          if (!data) return false;
+          this.learningData = data;
+          this.patternData = createPatternData();
+          return true;
+        },
+
+        reset: function() {
+          this.learningData = createLearningData();
+          this.patternData = createPatternData();
+          Storage.remove('pong_game_state');
+          console.log('AILearning: Reset to beginner');
+        }
+      };
+
+      const GameEngine = {
+        canvas: null,
+        ctx: null,
+        lastTime: 0,
+        accumulator: 0,
+        previousBallState: null,
+        inputState: { up: false, down: false },
+        onScoreCallbacks: [],
+        onGameOverCallbacks: [],
+
+        init: function() {
+          canvas = document.getElementById('game-canvas');
+          if (!canvas) {
+            throw new Error('Canvas element not found');
+          }
+          ctx = canvas.getContext('2d');
+          if (!ctx) {
+            throw new Error('Canvas context not available');
+          }
+
+          canvas.width = CANVAS_WIDTH;
+          canvas.height = CANVAS_HEIGHT;
+
+          gameState = createGameState();
+          AILearning.init();
+
+          console.log('GameEngine: Initialized');
+        },
+
+        handleInput: function(key, pressed) {
+          if (key === 'ArrowUp') {
+            this.inputState.up = pressed;
+          } else if (key === 'ArrowDown') {
+            this.inputState.down = pressed;
+          }
+        },
+
+        update: function(dt) {
+          if (gameState.status !== 'playing') return;
+
+          const playerPaddle = gameState.playerPaddle;
+
+          if (this.inputState.up) {
+            playerPaddle.y -= playerPaddle.speed * dt;
+          }
+          if (this.inputState.down) {
+            playerPaddle.y += playerPaddle.speed * dt;
+          }
+
+          playerPaddle.y = Math.max(0, Math.min(CANVAS_HEIGHT - PADDLE_HEIGHT, playerPaddle.y));
+
+          const ball = gameState.ball;
+
+          const aiMove = AILearning.predictMove(gameState);
+          const aiPaddle = gameState.aiPaddle;
+          const targetY = aiMove.targetY;
+
+          if (aiMove.reactionDelay > 0) {
+            setTimeout(() => {
+              this.moveAIPaddleToward(targetY, aiPaddle, dt);
+            }, aiMove.reactionDelay);
+          } else {
+            this.moveAIPaddleToward(targetY, aiPaddle, dt);
+          }
+
+          ball.x += ball.vx * dt;
+          ball.y += ball.vy * dt;
+
+          this.checkWallCollisions();
+          this.checkPaddleCollisions();
+          this.checkScoring();
+          this.checkLoopBreaking();
+        },
+
+        moveAIPaddleToward: function(targetY, paddle, dt) {
+          const diff = targetY - paddle.y;
+          const maxMove = paddle.speed * dt;
+
+          if (Math.abs(diff) < maxMove) {
+            paddle.y = targetY;
+          } else if (diff > 0) {
+            paddle.y += maxMove;
+          } else {
+            paddle.y -= maxMove;
+          }
+
+          paddle.y = Math.max(0, Math.min(CANVAS_HEIGHT - PADDLE_HEIGHT, paddle.y));
+        },
+
+        checkWallCollisions: function() {
+          const ball = gameState.ball;
+
+          if (ball.y - ball.radius < 0) {
+            ball.y = ball.radius;
+            ball.vy = -ball.vy;
+            this.consecutiveBounces = 0;
+          } else if (ball.y + ball.radius > CANVAS_HEIGHT) {
+            ball.y = CANVAS_HEIGHT - ball.radius;
+            ball.vy = -ball.vy;
+            this.consecutiveBounces++;
+          }
+        },
+
+        checkPaddleCollisions: function() {
+          const ball = gameState.ball;
+          const playerPaddle = gameState.playerPaddle;
+          const aiPaddle = gameState.aiPaddle;
+
+          if (ball.vx > 0 && this.checkPaddleCollision(ball, playerPaddle)) {
+            this.handlePaddleCollision(ball, playerPaddle);
+          }
+
+          if (ball.vx < 0 && this.checkPaddleCollision(ball, aiPaddle)) {
+            this.handlePaddleCollision(ball, aiPaddle);
+          }
+        },
+
+        checkPaddleCollision: function(ball, paddle) {
+          const ballBottom = ball.y + ball.radius;
+          const ballTop = ball.y - ball.radius;
+          const paddleBottom = paddle.y + paddle.height;
+          const paddleTop = paddle.y;
+          const paddleLeft = paddle.x;
+          const paddleRight = paddle.x + paddle.width;
+
+          if (ballBottom < paddleTop || ballTop > paddleBottom) {
+            return false;
+          }
+
+          if (ball.vx > 0 && ball.vx < 0) {
+            return false;
+          }
+
+          if (ball.x + ball.radius < paddleLeft || ball.x - ball.radius > paddleRight) {
+            return false;
+          }
+
+          return true;
+        },
+
+        handlePaddleCollision: function(ball, paddle) {
+          const relativeY = (paddle.y + paddle.height / 2) - ball.y;
+          const normalizedY = relativeY / (paddle.height / 2);
+          const maxBounceAngle = Math.PI / 3;
+          const bounceAngle = normalizedY * maxBounceAngle;
+
+          const speed = Math.sqrt(ball.vx * ball.vx + ball.vy * ball.vy);
+          const newSpeed = Math.min(speed * 1.05, BALL_SPEED_MAX);
+
+          if (ball.vx > 0) {
+            ball.vx = newSpeed * Math.sin(bounceAngle);
+            ball.vy = -newSpeed * Math.cos(bounceAngle);
+          } else {
+            ball.vx = -newSpeed * Math.sin(bounceAngle);
+            ball.vy = -newSpeed * Math.cos(bounceAngle);
+          }
+
+          if (Math.abs(ball.vy) < MIN_VERTICAL_VELOCITY) {
+            ball.vy = ball.vy > 0 ? MIN_VERTICAL_VELOCITY : -MIN_VERTICAL_VELOCITY;
+          }
+        },
+
+        checkScoring: function() {
+          const ball = gameState.ball;
+
+          if (ball.x < 0) {
+            gameState.aiScore++;
+            this.notifyScore('ai');
+            this.resetBall(-1);
+          } else if (ball.x > CANVAS_WIDTH) {
+            gameState.playerScore++;
+            this.notifyScore('player');
+            this.resetBall(1);
+          }
+        },
+
+        notifyScore: function(side) {
+          this.onScoreCallbacks.forEach(callback => callback(side));
+        },
+
+        checkLoopBreaking: function() {
+          if (!this.consecutiveBounces) this.consecutiveBounces = 0;
+          if (this.consecutiveBounces > 3) {
+            gameState.ball.vy += (Math.random() - 0.5) * 0.2;
+          }
+        },
+
+        resetBall: function(direction) {
+          const angle = (Math.random() * Math.PI / 2) - Math.PI / 4;
+          const speed = BALL_SPEED_INITIAL;
+          gameState.ball.x = CANVAS_WIDTH / 2;
+          gameState.ball.y = CANVAS_HEIGHT / 2;
+          gameState.ball.vx = Math.cos(angle) * speed * direction;
+          gameState.ball.vy = Math.sin(angle) * speed;
+          gameState.ball.speed = speed;
+          this.consecutiveBounces = 0;
+        },
+
+        render: function(alpha) {
+          const renderBall = this.previousBallState ? {
+            x: this.previousBallState.x + (gameState.ball.x - this.previousBallState.x) * alpha,
+            y: this.previousBallState.y + (gameState.ball.y - this.previousBallState.y) * alpha
+          } : gameState.ball;
+
+          ctx.fillStyle = '#000000';
+          ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+
+          UI.drawCenterLine();
+          UI.drawPaddle(gameState.playerPaddle.x, gameState.playerPaddle.y, PADDLE_WIDTH, PADDLE_HEIGHT, '#4CAF50');
+          UI.drawPaddle(gameState.aiPaddle.x, gameState.aiPaddle.y, PADDLE_WIDTH, PADDLE_HEIGHT, '#FF5722');
+          UI.drawBall(renderBall.x, renderBall.y, BALL_RADIUS);
+
+          UI.drawScore(gameState.playerScore, gameState.aiScore);
+
+          this.previousBallState = { ...gameState.ball };
+        },
+
+        start: function() {
+          gameState.status = 'playing';
+          this.resetBall(Math.random() < 0.5 ? 1 : -1);
+          gameState.playerScore = 0;
+          gameState.aiScore = 0;
+          this.lastTime = performance.now();
+          this.accumulator = 0;
+          requestAnimationFrame(this.gameLoop.bind(this));
+          console.log('GameEngine: Started');
+        },
+
+        stop: function() {
+          gameState.status = 'idle';
+          console.log('GameEngine: Stopped');
+        },
+
+        reset: function() {
+          gameState.status = 'idle';
+          gameState.playerScore = 0;
+          gameState.aiScore = 0;
+          gameState.ball = createBall();
+          gameState.playerPaddle.y = CANVAS_HEIGHT / 2 - PADDLE_HEIGHT / 2;
+          gameState.aiPaddle.y = CANVAS_HEIGHT / 2 - PADDLE_HEIGHT / 2;
+          console.log('GameEngine: Reset');
+        },
+
+        onScore: function(callback) {
+          this.onScoreCallbacks.push(callback);
+        },
+
+        onGameOver: function(callback) {
+          this.onGameOverCallbacks.push(callback);
+        },
+
+        checkGameOver: function() {
+          if (gameState.playerScore >= gameState.winningScore || gameState.aiScore >= gameState.winningScore) {
+            gameState.status = 'ended';
+            const winner = gameState.playerScore >= gameState.winningScore ? 'player' : 'ai';
+            this.onGameOverCallbacks.forEach(callback => callback(winner, gameState.playerScore, gameState.aiScore));
+            AILearning.adapt({
+              gameId: 'game_' + Date.now(),
+              timestamp: new Date().toISOString(),
+              playerScore: gameState.playerScore,
+              aiScore: gameState.aiScore,
+              winner: winner,
+              duration: (performance.now() - this.lastTime) / 1000,
+              rallyCount: gameState.currentRally,
+              patternsUsed: []
+            });
+            console.log('GameEngine: Game over', winner);
+          }
+        },
+
+        gameLoop: function(currentTime) {
+          const frameTime = (currentTime - this.lastTime) / 1000;
+          this.lastTime = currentTime;
+
+          const clampedFrameTime = Math.min(frameTime, 0.25);
+          this.accumulator += clampedFrameTime;
+
+          let iterations = 0;
+          while (this.accumulator >= FIXED_TIMESTEP && iterations < MAX_FRAME_SKIP) {
+            this.update(FIXED_TIMESTEP);
+            this.accumulator -= FIXED_TIMESTEP;
+            iterations++;
+          }
+
+          this.render(this.accumulator / FIXED_TIMESTEP);
+
+          this.checkGameOver();
+        }
+      };
+
+      const UI = {
+        init: function() {
+          GameEngine.onScore((side) => {
+            this.updateScore(gameState.playerScore, gameState.aiScore);
+            if (side === 'player') {
+              this.showMessage('Player Scores!', 1000);
+            } else {
+              this.showMessage('AI Scores!', 1000);
+            }
+          });
+
+          GameEngine.onGameOver((winner, playerScore, aiScore) => {
+            this.showGameOver(winner, playerScore, aiScore);
+          });
+
+          console.log('UI: Initialized');
+        },
+
+        drawBall: function(x, y, radius) {
+          ctx.beginPath();
+          ctx.arc(x, y, radius, 0, Math.PI * 2);
+          ctx.fillStyle = '#ffffff';
+          ctx.fill();
+          ctx.closePath();
+        },
+
+        drawPaddle: function(x, y, width, height, color) {
+          ctx.fillStyle = color;
+          ctx.fillRect(x, y, width, height);
+        },
+
+        drawCenterLine: function() {
+          ctx.beginPath();
+          ctx.setLineDash([5, 5]);
+          ctx.moveTo(CANVAS_WIDTH / 2, 0);
+          ctx.lineTo(CANVAS_WIDTH / 2, CANVAS_HEIGHT);
+          ctx.strokeStyle = '#333333';
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.closePath();
+        },
+
+        drawScore: function(playerScore, aiScore) {
+          document.getElementById('player-score').textContent = playerScore;
+          document.getElementById('ai-score').textContent = aiScore;
+        },
+
+        clear: function() {
+          ctx.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+        },
+
+        updateScore: function(playerScore, aiScore) {
+          document.getElementById('player-score').textContent = playerScore;
+          document.getElementById('ai-score').textContent = aiScore;
+        },
+
+        showMessage: function(message, duration) {
+          const overlay = document.getElementById('message-overlay');
+          const text = document.getElementById('message-text');
+          text.textContent = message;
+          overlay.classList.remove('hidden');
+          setTimeout(() => {
+            overlay.classList.add('hidden');
+          }, duration || 2000);
+        },
+
+        showGameOver: function(winner, playerScore, aiScore) {
+          const overlay = document.getElementById('game-over-overlay');
+          const winnerText = document.getElementById('winner-text');
+          const playerScoreText = document.getElementById('final-player-score');
+          const aiScoreText = document.getElementById('final-ai-score');
+
+          winnerText.textContent = winner === 'player' ? 'You Win!' : 'AI Wins!';
+          playerScoreText.textContent = playerScore;
+          aiScoreText.textContent = aiScore;
+          overlay.classList.remove('hidden');
+
+          document.getElementById('play-again-button').onclick = () => {
+            this.hideGameOver();
+            GameEngine.reset();
+            GameEngine.start();
+          };
+        },
+
+        hideGameOver: function() {
+          document.getElementById('game-over-overlay').classList.add('hidden');
+        },
+
+        showAIThinking: function(show) {
+          const indicator = document.getElementById('ai-thinking-indicator');
+          if (show) {
+            indicator.classList.remove('hidden');
+          } else {
+            indicator.classList.add('hidden');
+          }
+        },
+
+        updateDifficulty: function(difficulty) {
+          document.getElementById('difficulty-label').textContent = difficulty.label;
+          const bar = document.getElementById('difficulty-bar');
+          const percentage = Math.round(difficulty.level * 100);
+          bar.style.width = percentage + '%';
+
+          const colors = ['#4CAF50', '#FFC107', '#FF9800', '#FF5722'];
+          const colorIndex = Math.floor(difficulty.level * 4);
+          bar.style.backgroundColor = colors[Math.min(colorIndex, 3)];
+        },
+
+        showLearningProgress: function(patternsLearned, totalPatterns) {
+          const percentage = Math.round((patternsLearned / totalPatterns) * 100);
+          if (patternsLearned > 0) {
+            this.showMessage('AI learned ' + patternsLearned + ' new patterns!', 2000);
+          }
+        },
+
+        showStorageWarning: function() {
+          document.getElementById('storage-warning-overlay').classList.remove('hidden');
+        },
+
+        hideStorageWarning: function() {
+          document.getElementById('storage-warning-overlay').classList.add('hidden');
+          document.getElementById('dismiss-warning').onclick = () => {
+            this.hideStorageWarning();
+          };
+        }
+      };
+
+      Storage.getUsage().then(usage => {
+        if (!usage.available) {
+          UI.showStorageWarning();
+        }
+      });
+
+      window.addEventListener('load', function() {
+        try {
+          GameEngine.init();
+          UI.init();
+          GameEngine.start();
+        } catch (e) {
+          console.error('Initialization failed:', e);
+        }
+      });
+
+      window.addEventListener('keydown', function(e) {
+        if (['ArrowUp', 'ArrowDown', ' '].includes(e.key)) {
+          e.preventDefault();
+          GameEngine.handleInput(e.key, true);
+        }
+      });
+
+      window.addEventListener('keyup', function(e) {
+        if (['ArrowUp', 'ArrowDown', ' '].includes(e.key)) {
+          GameEngine.handleInput(e.key, false);
+        }
+      });
+
+      console.log('Pong Game with Learning AI - Loaded');
+    })();
+  </script>
+</body>
+</html>

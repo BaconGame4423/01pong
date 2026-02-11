@@ -1,0 +1,1 @@
+../../.opencode/command/speckit.constitution.md
