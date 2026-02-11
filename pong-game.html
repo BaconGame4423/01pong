@@ -737,18 +737,6 @@
           paddle.y = Math.max(0, Math.min(CANVAS_HEIGHT - PADDLE_HEIGHT, paddle.y));
         },
 
-        checkPaddleCollisions: function() {
-          const ball = gameState.ball;
-          const playerPaddle = gameState.playerPaddle;
-          const aiPaddle = gameState.aiPaddle;
-
-          if (ball.vx > 0) {
-            this.handlePaddleCollision(ball, playerPaddle);
-          } else if (ball.vx < 0) {
-            this.handlePaddleCollision(ball, aiPaddle);
-          }
-        },
-
         checkWallCollisions: function() {
           const ball = gameState.ball;
 
@@ -768,10 +756,14 @@
           const playerPaddle = gameState.playerPaddle;
           const aiPaddle = gameState.aiPaddle;
 
-          if (ball.vx > 0) {
-            this.handlePaddleCollision(ball, playerPaddle);
-          } else if (ball.vx < 0) {
-            this.handlePaddleCollision(ball, aiPaddle);
+          if (ball.vx < 0) {
+            if (this.checkPaddleCollision(ball, playerPaddle)) {
+              this.handlePaddleCollision(ball, playerPaddle);
+            }
+          } else if (ball.vx > 0) {
+            if (this.checkPaddleCollision(ball, aiPaddle)) {
+              this.handlePaddleCollision(ball, aiPaddle);
+            }
           }
         },
 
@@ -787,7 +779,9 @@
             return false;
           }
 
-
+          if (ball.x + ball.radius < paddleLeft || ball.x - ball.radius > paddleRight) {
+            return false;
+          }
 
           return true;
         },
@@ -801,9 +795,9 @@
           const speed = Math.sqrt(ball.vx * ball.vx + ball.vy * ball.vy);
           const newSpeed = Math.min(speed * 1.05, BALL_SPEED_MAX);
 
-          ball.vx = -ball.vx;
-          ball.vy = newSpeed * Math.sin(bounceAngle);
-          ball.vx = -newSpeed * Math.cos(bounceAngle);
+          const direction = ball.vx > 0 ? -1 : 1;
+          ball.vx = direction * newSpeed * Math.cos(bounceAngle);
+          ball.vy = -newSpeed * Math.sin(bounceAngle);
 
           if (Math.abs(ball.vy) < MIN_VERTICAL_VELOCITY) {
             ball.vy = ball.vy > 0 ? MIN_VERTICAL_VELOCITY : -MIN_VERTICAL_VELOCITY;
@@ -936,16 +930,6 @@
 
             this.checkGameOver();
           }
-
-            this.render(this.accumulator / FIXED_TIMESTEP);
-
-            this.checkGameOver();
-          }
-        }
-
-          this.render(this.accumulator / FIXED_TIMESTEP);
-
-          this.checkGameOver();
         }
       };
 
